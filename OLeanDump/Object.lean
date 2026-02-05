@@ -49,7 +49,7 @@ def LayoutVal.repr : LayoutVal → Format
 
 def isIrrelevant (ty : Expr) : MetaM Bool := do
   if ty.isSort then return true
-  if (← whnf ty).isProp then return true
+  if (← isProp (← whnf ty)) then return true
   unless ty.isForall do return false
   forallTelescopeReducing ty fun _ ty =>
     return (← whnf ty).isSort
@@ -166,7 +166,7 @@ partial def findAttrsE (e : Expr) (whnfed := false) : MetaM Unit := do
 
 partial def findAttrs (c : Name) (ls : List Level) (args : Array Expr) : MetaM Unit := do
   if c == ``registerPersistentEnvExtension then
-    let e ← mkAppM ``PersistentEnvExtensionDescr.name #[args[4]!]
+    let e ← mkAppM ``PersistentEnvExtensionDescrCore.name #[(<- mkAppM ``PersistentEnvExtensionDescr.toPersistentEnvExtensionDescrCore #[args[4]!])]
     try
       let n ← evalName (← whnf e)
       if !args[0]!.hasFVar && !args[1]!.hasFVar && !args[2]!.hasFVar then
@@ -191,7 +191,7 @@ partial def mark : ObjPtr → StateM (RefSet × Nat) Unit
   | .ptr ptr => do
     unless keep ptr do return
     if (← get).1.contains ptr then return
-    let (o, sz) := self[ptr]!
+    let some (o, sz) := self[ptr]? | return
     modify fun s => (s.1.insert ptr, s.2 + sz)
     match o with
     | .ctor _ fs _
@@ -235,7 +235,7 @@ partial def parse (ptr : ObjPtr) (layout : LayoutVal := .unknown 0) : ReprM Pars
   catch _ => pure none
   if let some ({ ctors := [n], .. }, params) := iv then
     if let .newtype i nfields ty ← getLayoutCache n then
-      let mut out := mkArray nfields (.other f!"*")
+      let mut out := Array.replicate nfields (.other f!"*")
       let ty ← instantiateLambda ty params
       if let some i := i then
         out := out.set! i (← parse ptr (.other ty 0))
@@ -254,7 +254,7 @@ partial def parse (ptr : ObjPtr) (layout : LayoutVal := .unknown 0) : ReprM Pars
   | .ptr ptr =>
     if let some res := (← get).ids[ptr]? then return res
     let start := (← get).size
-    let (o, sz) := self[ptr]!
+    let some (o, sz) := self[ptr]? | return .other f!"??? {ptr}"
     let mut parsed := none
     let res ← match o with
       | Obj.ctor idx fields sfields =>
@@ -336,7 +336,7 @@ partial def parse (ptr : ObjPtr) (layout : LayoutVal := .unknown 0) : ReprM Pars
     let res := res.fill.nest 2
     modify fun st => { st with size := st.size + sz }
     let diff := (← get).size - start
-    let newDeclId := s!"x{String.mk (Nat.toDigits 16 ((ptr - (← get).base).toNat % 2^32))}\{{diff}}"
+    let newDeclId := s!"x{String.ofList (Nat.toDigits 16 ((ptr - (← get).base).toNat % 2^32))}\{{diff}}"
     let result := parsed.getD (.other newDeclId diff)
     modify fun st => { st with ids := st.ids.insert ptr result }
     if parsed.isNone then
